@@ -12,9 +12,7 @@ on:
       tests:
         description: "Tests to run (globs matched against testing/pluto/)"
         required: false
-        # add strongswan interop once we ported properly to run on Ubuntu
-        # default: "ikev2-0* interop-ikev2-strongswan-0*"
-        default: "ikev2-0* ikev2-intermediate-*"
+        default: "ikev2-0* interop-ikev2-strongswan-0*"
 
 permissions:
   contents: read
@@ -56,8 +54,13 @@ jobs:
             libaudit-dev systemd-dev \
             git patch python3-pexpect curl tar diffutils \
             gawk diffstat iptables iproute2 iputils-ping kmod openssl \
-            util-linux ccache strongswan
+            util-linux ccache \
+            strongswan-charon strongswan-starter strongswan-swanctl \
+            libstrongswan-standard-plugins libstrongswan-extra-plugins \
+            libcharon-extra-plugins
 
+      # also makes Ubuntu's strongSwan look like Fedora's, see
+      # testing/ns/strongswan-debian.sh
       - name: Prepare host
         run: sudo ./testing/ns/prepare-host.sh
 

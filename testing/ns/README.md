@@ -27,9 +27,10 @@ Host requirements
   `linux-azure`) have these, mostly as modules.
 
 - the tests run on the host itself: libreswan is installed into
-  `/usr/local`, the test configuration into `/etc/strongswan`, and
-  nsrun writes to `/run/{netns,mountns,utsns}` and `/testing`.  Use a
-  VM or a throwaway machine.
+  `/usr/local`, the test configuration into `/etc/strongswan`, on
+  Debian/Ubuntu `prepare-host.sh` changes how strongSwan is run (see
+  below), and nsrun writes to `/run/{netns,mountns,utsns}` and
+  `/testing`.  Use a VM or a throwaway machine.
 
 
 Kernel configuration differences
@@ -55,6 +56,43 @@ also pass on kernels built without these options:
   instead of aborting with `no Linux IPsec stack found`.
 
 
+strongSwan differences
+----------------------
+
+The `interop-*-strongswan-*` tests and their reference output expect
+Fedora's strongSwan 6.0.7.  Ubuntu 26.04's package is 6.0.4, with
+Debian's layout:
+
+- Fedora's commands `/usr/sbin/strongswan` (Debian calls it `ipsec`)
+  and `/usr/libexec/strongswan/charon` (Debian:
+  `/usr/lib/ipsec/charon`) don't exist; Debian's programs read
+  `/etc/strongswan.conf`, `/etc/swanctl/` and `/etc/ipsec.*` instead
+  of `/etc/strongswan/`, and put charon's pid file and sockets in
+  `/run/` instead of `/run/strongswan/` (which `swan-prep` makes
+  private to each test host).  When `prepare-host.sh` finds Debian's
+  strongSwan, it links `/usr/sbin/strongswan`,
+  `/usr/libexec/strongswan/charon` and `/usr/local/sbin/swanctl` to
+  `testing/ns/strongswan-debian.sh`.  That script runs Debian's
+  program with Fedora's paths, in a mount namespace of its own where
+  `/run/strongswan` is mounted on `/run`.  It also disables Debian's
+  `kernel-libipsec` plugin (`testing/ns/strongswan-debian.conf`),
+  which Fedora doesn't build and which would replace the kernel's
+  IPsec.  `prepare-host.sh` also stops the package's service and
+  unloads its AppArmor profiles, which only allow Debian's paths.
+  On Fedora, `prepare-host.sh` leaves strongSwan alone.
+
+- `testing/guestbin/swan-prep` warns, in the console output, when the
+  installed strongSwan isn't 6.0.7; run the tests with
+  `namespace-runner.py -s` to accept 6.0.4.
+
+- before 6.0.7, the ESP/AH SAs used with IPComp have the selector
+  `sel src 0.0.0.0/0 dst 0.0.0.0/0` instead of the flag `af-unspec`
+  (`interop-ikev2-strongswan-07-strongswan`).  The sanitizer
+  `testing/sanitizers/strongswan-ipcomp.awk` rewrites them as 6.0.7
+  shows them.  It only changes such SAs, on hosts running strongSwan,
+  so it doesn't apply to 6.0.7's or libreswan's output.
+
+
 1. Install dependencies
 -----------------------
 
@@ -67,7 +105,10 @@ also pass on kernels built without these options:
         libaudit-dev systemd-dev \
         git patch python3-pexpect curl tar diffutils \
         gawk diffstat iptables iproute2 iputils-ping kmod openssl \
-        util-linux strongswan
+        util-linux \
+        strongswan-charon strongswan-starter strongswan-swanctl \
+        libstrongswan-standard-plugins libstrongswan-extra-plugins \
+        libcharon-extra-plugins
 
 Beyond the basic build and test lists:
 
@@ -87,7 +128,15 @@ Beyond the basic build and test lists:
 - `iptables`, `iproute2`, `iputils-ping`, `kmod`, `openssl`,
   `util-linux`: used by nsrun and the test scripts
 
-- `strongswan`: used by the `interop-*-strongswan-*` tests
+- `strongswan-*`, `lib*-plugins`: used by the
+  `interop-*-strongswan-*` tests.  The `strongswan` package isn't
+  enough: without its recommended packages it installs
+  `charon-systemd` instead of `charon`, and not the `ipsec` command
+  (`strongswan-starter`) or the plugins for algorithms such as GCM,
+  CCM, ChaCha20-Poly1305 and XCBC.  `swanctl` tries to load every
+  plugin Debian's strongSwan was built with, and prints `plugin 'gcm':
+  failed to load` and so on in the console output for each missing
+  one
 
 
 2. Prepare the host
@@ -95,8 +144,9 @@ Beyond the basic build and test lists:
 
     sudo ./testing/ns/prepare-host.sh
 
-This loads the kernel modules used by the tests.  It is needed once
-after each boot.
+This loads the kernel modules used by the tests, and makes Debian's
+strongSwan look like Fedora's (see "strongSwan differences").  It is
+needed once after each boot, and after installing strongSwan.
 
 
 3. Build and install libreswan
@@ -128,7 +178,7 @@ for 360 days), so regenerate them now and then.
 5. Run the tests
 ----------------
 
-    ./testing/utils/namespace-runner.py ikev2-0* interop-ikev2-strongswan-0*
+    ./testing/utils/namespace-runner.py -s ikev2-0* interop-ikev2-strongswan-0*
 
 Test names are directories in `testing/pluto/`.  Globs that don't
 match in the current directory are expanded in `testing/pluto/`; a
@@ -145,7 +195,7 @@ Useful options:
 
 - `-s`: accept any strongSwan version (`testing/guestbin/swan-prep`
   otherwise requires 6.0.7, the version used to generate the
-  reference output)
+  reference output); not needed on a host with strongSwan 6.0.7
 
 The runner prints a summary and exits non-zero when a test failed.
 The results of each test are in `testing/pluto/<test>/OUTPUT/`:
@@ -183,7 +233,7 @@ Troubleshooting
     `-05-psk-aes`, `-06-aes192`, `-07-strongswan` and
     `-09-psk-aes-ccm` fail.
 
-`strongswan U6.0.7 must be installed` in the console output
+`strongswan 6.0.7 must be installed` in the console output
 :   The installed strongSwan isn't the version used to generate the
     reference output; use `namespace-runner.py -s` (`nsrun --sa`) to
     skip the check.
